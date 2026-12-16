@@ -12,7 +12,10 @@ If a required secret is missing (see [Secrets you cannot invent](#secrets-you-ca
 | Host folder `~/Desktop/projects-opencode` | bind-mounted to `/workspace` | The **only** host folder the container can see; agents read/write projects here |
 | `docker/opencode.json` | OpenCode config mounted read-only at `/root/.config/opencode/opencode.json` | Providers, default model for primary agents (`opencode-go/deepseek-v4.1-flash`), permissions, `instructions: ["/workspace/global-rules/RULES.md"]` |
 | Host folder `~/Desktop/projects-opencode/global-skills` | bind-mounted read-only at `/root/.config/opencode/skills` | Global skills (`<skill-id>/SKILL.md`) discoverable by every project/agent |
-| Host folder `~/Desktop/projects-opencode/global-agents` | bind-mounted read-only at `/root/.config/opencode/agents` | Global agents/subagents (`<name>.md`); tracked copies in `global-agents/` |
+| Host folder `~/Desktop/projects-opencode/global-agents` | bind-mounted read-only at `/root/.config/opencode/agents` | Global primary role agents (`fractals-planner`, `fractals-developer`, `fractals-reviewer`) and subagents (`<name>.md`); tracked copies in `global-agents/` |
+| Host folder `~/Desktop/projects-opencode/global-commands` | bind-mounted read-only at `/root/.config/opencode/commands` | Global slash commands (`fractals-plan`, `fractals-develop`, `fractals-review`); tracked copies in `global-commands/` |
+| Host folder `~/Desktop/projects-opencode/global-plugins` | bind-mounted read-only at `/root/.config/opencode/plugins` | Guardrail plugin (`fractals-guardrails/`); tracked copies in `global-plugins/` |
+| Host file `~/Desktop/projects-opencode/global-rules/AGENTS.md` | bind-mounted read-only at `/root/.config/opencode/AGENTS.md` | Shared global coding rules; tracked copy in `global-rules/AGENTS.md` |
 | `~/.local/share/opencode/auth.json` | bind-mounted read-only into container | OpenCode Go / deepseek API keys; imported into container DB on first boot |
 | `opencode-data` volume | mounted at `/root/.local/share/opencode` | Container DB (sessions, messages, imported credentials), logs |
 | `.env` (gitignored) | compose environment | `OPENCODE_SERVER_PASSWORD` (required), `GH_TOKEN` (optional), `LITELLM_API_KEY` (optional) |
@@ -27,7 +30,7 @@ If a required secret is missing (see [Secrets you cannot invent](#secrets-you-ca
 - **Keep ports/mounts stable**: `0.0.0.0:4096:4096`, host `~/Desktop/projects-opencode` → `/workspace`, container user root, Basic-auth username is always `opencode`.
 - **When adding a tool:** add it to `Dockerfile` apt list (pin where practical), update `TOOLS.md`, rebuild with `docker compose up -d --build`, verify inside the container.
 - **When changing behaviour:** update `README.md` / `TOOLS.md` in the same change. Keep `OPENCODE_VERSION` pinned.
-- **The global rules file** (`~/Desktop/projects-opencode/global-rules/RULES.md`) is guidance for agent sessions, not a sandbox; hard limits belong in permissions.
+- **The global rules files** (`~/Desktop/projects-opencode/global-rules/RULES.md` and `AGENTS.md`) are guidance for agent sessions, not a sandbox; hard limits belong in permissions and the `fractals-guardrails` plugin.
 
 ## Development-loop skills
 
@@ -39,12 +42,15 @@ The tracked `global-skills/` contains curated skills. Copy with `cp -Rn global-s
 2. **Environment:** in the repo root, if `.env` is missing copy `.env.example`. Fill `OPENCODE_SERVER_PASSWORD` with a long random value (`openssl rand -base64 32`). `GH_TOKEN` and `LITELLM_API_KEY` may stay empty.
 3. **Workspace + rules:**
    ```bash
-   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills ~/Desktop/projects-opencode/global-agents
+   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills ~/Desktop/projects-opencode/global-agents ~/Desktop/projects-opencode/global-commands ~/Desktop/projects-opencode/global-plugins
+   cp -Rn global-rules/. ~/Desktop/projects-opencode/global-rules/
    [ -f ~/Desktop/projects-opencode/global-rules/RULES.md ] || printf '# Global Rules\n\n- Rules every agent session must follow.\n' > ~/Desktop/projects-opencode/global-rules/RULES.md
    cp -Rn global-skills/. ~/Desktop/projects-opencode/global-skills/
    cp -Rn global-agents/. ~/Desktop/projects-opencode/global-agents/
+   cp -Rn global-commands/. ~/Desktop/projects-opencode/global-commands/
+   cp -Rn global-plugins/. ~/Desktop/projects-opencode/global-plugins/
    ```
-   `global-skills/` and `global-agents/` must exist as folders (bind-mount sources). Keep only skill folders / `*.md` skills in `global-skills/` — a stray non-skill file at that root (e.g. `README.txt`) breaks skill discovery. Docs about skills belong in this repo, not inside `global-skills/`. `global-agents/*.md` are Markdown agent definitions (frontmatter `description`, `mode`, `model`, `permissions` + system prompt body).
+   `global-skills/`, `global-agents/`, `global-commands/`, `global-plugins/` and `global-rules/AGENTS.md` must exist because they are bind-mount sources. Keep only skill folders / `*.md` skills in `global-skills/` — a stray non-skill file at that root (e.g. `README.txt`) breaks skill discovery. Docs about skills belong in this repo, not inside `global-skills/`. `global-agents/*.md` are Markdown agent definitions (frontmatter `description`, `mode`, `model`, `permissions` + system prompt body). Per-client templates live in `templates/client/` and are copied into client repos during onboarding, not into the global config directory.
 4. **Credentials file must exist** (even empty) or Docker creates a directory at the mount point:
    ```bash
    mkdir -p ~/.local/share/opencode
@@ -103,7 +109,8 @@ Success = `wait HTTP 204`, reply contains `SMOKE_OK`, cleanup `204`. If the mode
 
 - **Add a project folder:** `mkdir -p ~/Desktop/projects-opencode/<name>` → n8n working directory `/workspace/<name>`. Sessions keep the directory they were created with; delete/recreate the session to move it.
 - **Change default model:** edit `"model"` in `docker/opencode.json` → `docker compose restart opencode` → confirm `GET /api/model/default?location[directory]=/workspace`.
-- **Add/edit global rules:** edit `~/Desktop/projects-opencode/global-rules/RULES.md` (no restart; applied before the next model request). Project rules go in `<project>/AGENTS.md`; skills in `<project>/.opencode/skills/<id>/SKILL.md`; custom agents in `<project>/.opencode/agents/<name>.md`.
+- **Add/edit global rules:** edit `~/Desktop/projects-opencode/global-rules/RULES.md` or `AGENTS.md` (no restart; applied before the next model request). Project rules go in `<project>/AGENTS.md`; skills in `<project>/.opencode/skills/<id>/SKILL.md`; custom agents in `<project>/.opencode/agents/<name>.md`.
+- **Add a global command or plugin:** add Markdown command files under `global-commands/` or plugin packages under `global-plugins/`, copy with `cp -Rn` to `~/Desktop/projects-opencode/global-commands/` or `global-plugins/`, and verify with `opencode debug config` / the `/api/command` API or container logs. Plugin entry points are referenced explicitly in `docker/opencode.json` under `plugins`.
 - **Add a global skill:** create `~/Desktop/projects-opencode/global-skills/<id>/SKILL.md` (folder name = skill ID, include frontmatter `name` + `description`; supporting files go beside `SKILL.md`). It is mounted read-only at `/root/.config/opencode/skills`, so every project sees it. Verify: `curl -u "opencode:$OPENCODE_SERVER_PASSWORD" "http://127.0.0.1:4096/api/skill?location[directory]=/workspace"` lists the ID after a short warm-up; ask an agent to use it and expect a `skill` tool call. Do not place README/notes files directly in `global-skills/`.
 - **Add a global subagent:** create `global-agents/<name>.md` in this repo with frontmatter `description`, `mode: subagent`, `model`, `permissions` and the system prompt as body; copy to `~/Desktop/projects-opencode/global-agents/` (mounted read-only at `/root/.config/opencode/agents`). Verify: `GET /api/agent?location[directory]=/workspace` lists `<name>` with `mode: subagent` (allow a few seconds warm-up after restart); prompt a primary agent to "use the `<name>` subagent" and check a child session appears (`GET /api/session?parentID=<parent>`). n8n notes: the node's Agent dropdown hides subagent-mode agents; the session permission preset must allow `subagent` (`Workspace Write`/`Full Auto`, or Custom JSON); subagents run in background child sessions and the parent may go idle before their report arrives, so don't gate a sync n8n turn on subagent output.
 - **Add an MCP server:** add under `mcp.servers` in `docker/opencode.json` (`type:"remote"` preferred; local commands must exist in the container, e.g. `npx`/`bunx`/`python3`). Secrets via `{env:VAR}` + compose `environment:`. Restart the container.

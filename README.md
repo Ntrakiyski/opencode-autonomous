@@ -83,10 +83,12 @@ A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to
 5. **A GitHub token for `gh` (optional auth for a mandatory tool).** The image always includes the GitHub CLI (`gh`) and `git`; public clones work with no token. For authenticated `gh` commands, private repos, or `git push`, add a token as `GH_TOKEN` in `.env` — a fine-grained PAT limited to the repos the agent should touch, or `gh auth token` from an already logged-in host. Without it, `gh` is simply unauthenticated.
 6. **Host folders** (the bind mount source must exist):
    ```bash
-   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills ~/Desktop/projects-opencode/global-agents
-   printf '# Global Rules\n\n- Rules that every agent session must follow.\n' > ~/Desktop/projects-opencode/global-rules/RULES.md
+   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills ~/Desktop/projects-opencode/global-agents ~/Desktop/projects-opencode/global-commands ~/Desktop/projects-opencode/global-plugins
+   cp -Rn global-rules/. ~/Desktop/projects-opencode/global-rules/
    cp -Rn global-skills/. ~/Desktop/projects-opencode/global-skills/
    cp -Rn global-agents/. ~/Desktop/projects-opencode/global-agents/
+   cp -Rn global-commands/. ~/Desktop/projects-opencode/global-commands/
+   cp -Rn global-plugins/. ~/Desktop/projects-opencode/global-plugins/
    ```
    And the credentials file must exist even if empty (Docker would otherwise create a directory there):
    ```bash
@@ -110,9 +112,13 @@ A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to
 | --- | --- |
 | `Dockerfile` | Image recipe: `debian:bookworm-slim` + Node 22/npm/npx, Bun, Python 3, git, **gh (GitHub CLI)**, ripgrep, jq, curl, openssh-client, and the pinned OpenCode CLI (`2.4.6`). No secrets baked in. |
 | `docker-compose.yml` | Runs `opencode-server` on `0.0.0.0:4096`, injects env, mounts config/credentials/workspace, healthcheck, persistent data volume. |
-| `docker/opencode.json` | Container OpenCode config: providers, default model, permissions/policies, global instructions. |
-| `global-skills/` | Curated global skills (copied to `~/Desktop/projects-opencode/global-skills/`). |
-| `global-agents/` | Curated global subagents: `code-reviewer`, `web-verifier`, `researcher`, `debugger` (copied to `~/Desktop/projects-opencode/global-agents/`). |
+| `docker/opencode.json` | Container OpenCode config: providers, default model, permissions/policies, MCP servers (Context7, Firecrawl), guardrail plugin, experimental settings, global instructions. |
+| `global-rules/` | Shared `RULES.md` and global `AGENTS.md` rules (copied to `~/Desktop/projects-opencode/global-rules/`). |
+| `global-skills/` | Curated global skills including `find-skills` and the Fractals skills (copied to `~/Desktop/projects-opencode/global-skills/`). |
+| `global-agents/` | Primary role agents (`fractals-planner`, `fractals-developer`, `fractals-reviewer`) and subagents (`code-reviewer`, `web-verifier`, `researcher`, `debugger`) (copied to `~/Desktop/projects-opencode/global-agents/`). |
+| `global-commands/` | TUI slash commands `fractals-plan`, `fractals-develop`, `fractals-review` (copied to `~/Desktop/projects-opencode/global-commands/`). |
+| `global-plugins/` | Guardrail plugin `fractals-guardrails/` (copied to `~/Desktop/projects-opencode/global-plugins/`). |
+| `templates/client/` | Per-client `AGENTS.md` and `REVIEW.md` templates to copy into onboarding client repositories. |
 | `TOOLS.md` | Every tool/command included in the image, versions, why, and how to add more. |
 | `AGENTS.md` | Machine-oriented instructions for AI agents that set up, operate, verify or extend this repo (bootstrap checklist, API smoke test, recipes, pitfalls). |
 | `N8N_UPDATE_PROMPT.md` | Copy-paste prompt for an AI agent that maintains the n8n workflow (skills, roles, models, permissions, subagents). |
@@ -123,7 +129,7 @@ A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to
 
 ```bash
 cp .env.example .env          # set OPENCODE_SERVER_PASSWORD (required); GH_TOKEN / LITELLM_API_KEY optional
-# create ~/Desktop/projects-opencode/global-rules/RULES.md and auth.json (see Prerequisites)
+# copy host folders and create auth.json (see Prerequisites)
 docker compose up -d --build  # build image and start (or: bun run docker:up)
 docker compose ps             # should show healthy
 ```
@@ -171,7 +177,9 @@ Mounted at `/workspace` in the container (the only host folder the container can
 "instructions": ["/workspace/global-rules/RULES.md"]
 ```
 
-So every session — any working directory, agent or model, sync or async, including subagents — gets `global-rules/RULES.md` in its prompt context. Edit the file on the host and it applies before the next model request (no restart/rebuild). A project's own `AGENTS.md`, skills in `.opencode/skills/`, and custom agents in `.opencode/agents/` layer on top. Rules are guidance; hard limits come from permissions.
+So every session — any working directory, agent or model, sync or async, including subagents — gets `global-rules/RULES.md` in its prompt context. `global-rules/AGENTS.md` is also mounted read-only at `/root/.config/opencode/AGENTS.md`, so OpenCode loads the shared global coding rules automatically. Edit the files on the host and they apply before the next model request (no restart/rebuild). A project's own `AGENTS.md`, skills in `.opencode/skills/`, and custom agents in `.opencode/agents/` layer on top. Rules are guidance; hard limits come from permissions.
+
+**Global commands and plugins** — `global-commands/` is mounted read-only at `/root/.config/opencode/commands`, and `global-plugins/` at `/root/.config/opencode/plugins`. The `fractals-guardrails` plugin denies publication, infrastructure, secret-path and destructive shell actions, and blocks edits to git metadata.
 
 **Global skills** — `docker-compose.yml` mounts `~/Desktop/projects-opencode/global-skills` read-only at `/root/.config/opencode/skills`, OpenCode's global skills directory. Every project and agent can discover these skills. Add one folder per skill:
 
@@ -206,6 +214,16 @@ Read `references/brand-voice.md`, then draft the copy the user asks for.
 | `debugger` | read + shell (diagnostics), no edits | Loads `fractals-debugging`; reproduces failures, returns root cause + proposed fix |
 
 All four also deny `question`, `external_directory` and `subagent` so they never hang waiting for a human. Add one Markdown file per agent: `global-agents/<name>.md` with frontmatter `description`, `mode: subagent`, `model`, `permissions`; the body is its system prompt.
+
+Primary role agents (`mode: primary`, model `opencode-go/deepseek-v4.1-flash`) mirror the workflow roles and are paired with commands in `global-commands/`:
+
+| Agent | Command | Permissions |
+| --- | --- | --- |
+| `fractals-planner` | `/fractals-plan` | Read/search/skill plus Context7 and Firecrawl MCP; no edit or shell |
+| `fractals-developer` | `/fractals-develop` | Full tools except `question` and `external_directory` |
+| `fractals-reviewer` | `/fractals-review` | Read/search/skill/shell plus Context7 and Firecrawl MCP; no edit |
+
+The global `AGENTS.md` and role-agent instructions supplement the n8n prompts; preserve the workflow JSON contracts.
 
 **Using subagents from n8n:**
 - The node's **Agent** dropdown only lists non-hidden **primary** agents; `mode: subagent` agents are launched by a primary agent through the `subagent` tool (ask in the prompt: *"Use the code-reviewer subagent to …"*). Use `mode: all` if you need a role directly selectable in n8n.
@@ -282,7 +300,10 @@ The image installs Playwright 1.59.1 and Chromium with OS dependencies. Run a re
 | `~/Desktop/projects-opencode` | `/workspace` | rw | The only host folder visible to the container; agent output lands here |
 | `~/Desktop/projects-opencode/global-skills` | `/root/.config/opencode/skills` | ro | Global skills available to every project/agent |
 | `~/Desktop/projects-opencode/global-agents` | `/root/.config/opencode/agents` | ro | Global custom agents/subagents (`<name>.md`) |
-| `./docker/opencode.json` | `/root/.config/opencode/opencode.json` | ro | Providers, default model, permissions, global instructions |
+| `~/Desktop/projects-opencode/global-commands` | `/root/.config/opencode/commands` | ro | Global slash commands (`fractals-plan`, `fractals-develop`, `fractals-review`) |
+| `~/Desktop/projects-opencode/global-plugins` | `/root/.config/opencode/plugins` | ro | Guardrail plugin (`fractals-guardrails`) |
+| `~/Desktop/projects-opencode/global-rules/AGENTS.md` | `/root/.config/opencode/AGENTS.md` | ro | Shared global coding rules |
+| `./docker/opencode.json` | `/root/.config/opencode/opencode.json` | ro | Providers, default model, permissions, MCP servers, plugins, global instructions |
 | `~/.local/share/opencode/auth.json` | `/root/.local/share/opencode/auth.json` | ro | OpenCode Go / deepseek keys (imported into DB on first boot) |
 | volume `opencode-data` | `/root/.local/share/opencode` | rw | Container DB: sessions, messages, imported credentials, logs |
 
