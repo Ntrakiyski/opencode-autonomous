@@ -115,6 +115,7 @@ A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to
 | `global-agents/` | Curated global subagents: `code-reviewer`, `web-verifier`, `researcher`, `debugger` (copied to `~/Desktop/projects-opencode/global-agents/`). |
 | `TOOLS.md` | Every tool/command included in the image, versions, why, and how to add more. |
 | `AGENTS.md` | Machine-oriented instructions for AI agents that set up, operate, verify or extend this repo (bootstrap checklist, API smoke test, recipes, pitfalls). |
+| `N8N_UPDATE_PROMPT.md` | Copy-paste prompt for an AI agent that maintains the n8n workflow (skills, roles, models, permissions, subagents). |
 | `.env` (gitignored) / `.env.example` | `OPENCODE_SERVER_PASSWORD` (required), `GH_TOKEN` (optional), `LITELLM_API_KEY` (optional). |
 | `package.json` | Optional convenience scripts (`bun run docker:up`, etc.). Plain `docker compose` works too. |
 
