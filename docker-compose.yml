@@ -17,6 +17,8 @@ services:
       - "${HOME}/Desktop/projects-opencode:/workspace"
       # Global skills: every project/agent can discover these (OpenCode global skills dir)
       - "${HOME}/Desktop/projects-opencode/global-skills:/root/.config/opencode/skills:ro"
+      # Global subagents/custom agents (OpenCode global agents dir)
+      - "${HOME}/Desktop/projects-opencode/global-agents:/root/.config/opencode/agents:ro"
       # Container-specific OpenCode config (same providers/model as host, no Mac-only MCP servers)
       - "./docker/opencode.json:/root/.config/opencode/opencode.json:ro"
       # opencode-go / deepseek credentials (read-only)

@@ -72,7 +72,7 @@ A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to
    - Host port **4096** must be free.
 2. **At least one model provider** inside OpenCode (see [Models and providers](#models-and-providers)):
    - **Free — no key, no subscription:** OpenCode's free models work out of the box with daily usage limits, e.g. `opencode/deepseek-v4.1-flash-free`. Select one in the n8n node under **Options → Model**, or set it as default in `docker/opencode.json`.
-   - **OpenCode Go subscription (optional, paid):** API key from the [OpenCode Console](https://opencode.ai/console) in `~/.local/share/opencode/auth.json`. Required only if you want the repo's default model, `opencode-go/deepseek-v4.1-flash-fast`. Without a subscription, change `"model"` in `docker/opencode.json` to a free model such as `opencode/deepseek-v4.1-flash-free`.
+   - **OpenCode Go subscription (optional, paid):** API key from the [OpenCode Console](https://opencode.ai/console) in `~/.local/share/opencode/auth.json`. Required only if you want the repo's default model, `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214). Without a subscription, change `"model"` in `docker/opencode.json` to a free model such as `opencode/deepseek-v4.1-flash-free`.
    - **LiteLLM / any OpenAI-compatible gateway (optional):** the `providers.litellm` block in `docker/opencode.json` is the author's example gateway (`litellm.gccssofia.com`). Provide `LITELLM_API_KEY` in `.env`, or replace/remove that provider block for your own setup.
 3. **A network path from n8n to this host's port 4096.** The container publishes `0.0.0.0:4096`, protected by HTTP Basic auth. Common options:
    - **Tailscale (recommended when n8n is on another machine):** install Tailscale on the Docker host and make sure the n8n machine/container is on the same tailnet. Use `http://<TAILSCALE_IP>:4096` (find it with `tailscale ip -4`).
@@ -83,8 +83,10 @@ A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to
 5. **A GitHub token for `gh` (optional auth for a mandatory tool).** The image always includes the GitHub CLI (`gh`) and `git`; public clones work with no token. For authenticated `gh` commands, private repos, or `git push`, add a token as `GH_TOKEN` in `.env` — a fine-grained PAT limited to the repos the agent should touch, or `gh auth token` from an already logged-in host. Without it, `gh` is simply unauthenticated.
 6. **Host folders** (the bind mount source must exist):
    ```bash
-   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills
+   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills ~/Desktop/projects-opencode/global-agents
    printf '# Global Rules\n\n- Rules that every agent session must follow.\n' > ~/Desktop/projects-opencode/global-rules/RULES.md
+   cp -Rn global-skills/. ~/Desktop/projects-opencode/global-skills/
+   cp -Rn global-agents/. ~/Desktop/projects-opencode/global-agents/
    ```
    And the credentials file must exist even if empty (Docker would otherwise create a directory there):
    ```bash
@@ -109,6 +111,8 @@ A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to
 | `Dockerfile` | Image recipe: `debian:bookworm-slim` + Node 22/npm/npx, Bun, Python 3, git, **gh (GitHub CLI)**, ripgrep, jq, curl, openssh-client, and the pinned OpenCode CLI (`2.4.6`). No secrets baked in. |
 | `docker-compose.yml` | Runs `opencode-server` on `0.0.0.0:4096`, injects env, mounts config/credentials/workspace, healthcheck, persistent data volume. |
 | `docker/opencode.json` | Container OpenCode config: providers, default model, permissions/policies, global instructions. |
+| `global-skills/` | Curated global skills (copied to `~/Desktop/projects-opencode/global-skills/`). |
+| `global-agents/` | Curated global subagents: `code-reviewer`, `web-verifier`, `researcher`, `debugger` (copied to `~/Desktop/projects-opencode/global-agents/`). |
 | `TOOLS.md` | Every tool/command included in the image, versions, why, and how to add more. |
 | `AGENTS.md` | Machine-oriented instructions for AI agents that set up, operate, verify or extend this repo (bootstrap checklist, API smoke test, recipes, pitfalls). |
 | `.env` (gitignored) / `.env.example` | `OPENCODE_SERVER_PASSWORD` (required), `GH_TOKEN` (optional), `LITELLM_API_KEY` (optional). |
@@ -191,6 +195,22 @@ Read `references/brand-voice.md`, then draft the copy the user asks for.
 - Put **only skill folders / `*.md` skills** in `global-skills/` — do not drop READMEs or other files at that root (a stray `README.txt` there broke discovery in testing; keep docs here instead).
 - Changes are picked up live (new session is safest). The discovery mount is read-only, but the skills are also reachable through the writable /workspace parent; see Development skills and browser verification. Project-specific skills go in `<project>/.opencode/skills/`.
 
+**Global subagents** — `docker-compose.yml` mounts `~/Desktop/projects-opencode/global-agents` read-only at `/root/.config/opencode/agents`, OpenCode's global agents directory. Tracked copies live in `global-agents/` in this repo (copy with `cp -Rn global-agents/. ~/Desktop/projects-opencode/global-agents/`). Curated subagents (all `mode: subagent`, model `opencode-go/deepseek-v4.1-flash-fast`):
+
+| Subagent | Permissions | Purpose |
+| --- | --- | --- |
+| `code-reviewer` | read-only + read-only git commands (`git diff/status/log/show`), no edits | Independent review; loads `fractals-technical-review`; returns `ready` / `changes` / `blocked` |
+| `web-verifier` | read, edit (artifacts), shell (Playwright), no subagents | Loads `fractals-web-verification`; runs headless Chromium assertions + desktop/mobile screenshots |
+| `researcher` | read/search/web only, no edits/shell | Focused codebase/docs/web lookups, concise answer with sources |
+| `debugger` | read + shell (diagnostics), no edits | Loads `fractals-debugging`; reproduces failures, returns root cause + proposed fix |
+
+All four also deny `question`, `external_directory` and `subagent` so they never hang waiting for a human. Add one Markdown file per agent: `global-agents/<name>.md` with frontmatter `description`, `mode: subagent`, `model`, `permissions`; the body is its system prompt.
+
+**Using subagents from n8n:**
+- The node's **Agent** dropdown only lists non-hidden **primary** agents; `mode: subagent` agents are launched by a primary agent through the `subagent` tool (ask in the prompt: *"Use the code-reviewer subagent to …"*). Use `mode: all` if you need a role directly selectable in n8n.
+- The session's **Permissions** preset must allow subagent: `Read Only` denies it; `Workspace Write`/`Full Auto` allow it; `Custom (JSON)` needs `{"action":"subagent","resource":"*","effect":"allow"}` (or named resources). The subagent's own permissions still apply (e.g. `code-reviewer` can never edit).
+- Subagents run in background child sessions. A parent may go idle with "I've launched the subagent…" **before** the child reports back, so don't rely on subagent output being included in the same sync `Chat → Send Message` turn. For gated review/verification steps in your workflow, keep them as their own primary sessions (as with the Fractals roles); use subagents for optional side work.
+
 ## Development skills and browser verification
 
 The curated `global-skills/` in this repository contain Fractals-specific instructions for high-level planning, autonomous task execution, debugging, verification, technical review, and headless Playwright testing. They are original, focused instructions inspired by [planning-and-task-breakdown](https://github.com/addyosmani/agent-skills/tree/main/skills/planning-and-task-breakdown), [Superpowers](https://github.com/obra/superpowers), and [Playwright CLI](https://github.com/microsoft/playwright-cli). They are not copies or drop-in installs of those upstream skills.
@@ -219,7 +239,7 @@ The image installs Playwright 1.59.1 and Chromium with OS dependencies. Run a re
 ## Models and providers
 
 - **Free models:** enabled through OpenCode's `opencode` provider, no credentials needed, subject to daily usage limits — e.g. `opencode/deepseek-v4.1-flash-free`, `opencode/muse-ember-1.1-free`, `opencode/flint-v1.1-free`. Verified in this container: a prompt to `opencode/deepseek-v4.1-flash-free` returns normally. Pick one per message in the node (**Options → Model**) or make it default.
-- **Default in this repo:** `opencode-go/deepseek-v4.1-flash-fast` (OpenCode Go subscription). Change `"model"` in `docker/opencode.json` if you don't have a subscription.
+- **Default in this repo:** `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214, OpenCode Go subscription) for primary agents. Global subagents override the model in their frontmatter to `opencode-go/deepseek-v4.1-flash-fast` (DeepSeek V4.1 Flash 1214 Fast). Change `"model"` in `docker/opencode.json` if you don't have a subscription.
 - **OpenCode Go credentials:** `~/.local/share/opencode/auth.json` is mounted read-only. The key is **imported into the container DB on first boot** — a plain restart keeps the old key. After rotating the key: `docker compose down -v && docker compose up -d` (wipes container sessions) or update it via the credential API.
 - **LiteLLM models (optional):** `providers.litellm` with `apiKey: "{env:LITELLM_API_KEY}"`; set the key in `.env` or replace the provider block with your own gateway. Selectable per message in the node under **Options → Model**.
 - List available models: `GET /api/model?location[directory]=/workspace`; default model: `GET /api/model/default?location[directory]=/workspace`.
@@ -260,6 +280,7 @@ The image installs Playwright 1.59.1 and Chromium with OS dependencies. Run a re
 | --- | --- | --- | --- |
 | `~/Desktop/projects-opencode` | `/workspace` | rw | The only host folder visible to the container; agent output lands here |
 | `~/Desktop/projects-opencode/global-skills` | `/root/.config/opencode/skills` | ro | Global skills available to every project/agent |
+| `~/Desktop/projects-opencode/global-agents` | `/root/.config/opencode/agents` | ro | Global custom agents/subagents (`<name>.md`) |
 | `./docker/opencode.json` | `/root/.config/opencode/opencode.json` | ro | Providers, default model, permissions, global instructions |
 | `~/.local/share/opencode/auth.json` | `/root/.local/share/opencode/auth.json` | ro | OpenCode Go / deepseek keys (imported into DB on first boot) |
 | volume `opencode-data` | `/root/.local/share/opencode` | rw | Container DB: sessions, messages, imported credentials, logs |
@@ -290,7 +311,8 @@ Port `4096` is published on `0.0.0.0`, so the server is reachable locally, on Ta
 ## Verified setup (author's machine)
 
 - OpenCode `2.4.6` in container, Debian 12 slim, Node 22, Bun, Python 3.11, git, gh 2.23, rg, jq; native arm64.
-- OpenCode Go default `opencode-go/deepseek-v4.1-flash-fast` answers; free model `opencode/deepseek-v4.1-flash-free` answers without a subscription (`FREE_OK`); LiteLLM models also available.
+- OpenCode Go primary default `opencode-go/deepseek-v4.1-flash` answers (`MAIN_OK`); spawned global subagent `code-reviewer` runs on `opencode-go/deepseek-v4.1-flash-fast`; free model `opencode/deepseek-v4.1-flash-free` answers without a subscription (`FREE_OK`); LiteLLM models also available.
+- Global subagents `code-reviewer`, `web-verifier`, `researcher`, `debugger` are registered as `subagent` mode and a `subagent` tool call creates their child sessions.
 - `gh auth status` in the container reports logged in via `GH_TOKEN`; `gh api user` works; git HTTPS credential helper set.
 - Global `RULES.md` loaded into a session in `/workspace/etera` (the model quoted the rules verbatim).
 - n8n community node: Chat sync, Send Prompt async, Get Result, session persistence, per-project working dir, file creation + read via `/api/fs/read`.

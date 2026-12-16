@@ -10,8 +10,9 @@ If a required secret is missing (see [Secrets you cannot invent](#secrets-you-ca
 | --- | --- | --- |
 | `opencode-server` container | `debian:bookworm-slim` + OpenCode CLI `2.4.6` + Node 22/npm, Bun, Python 3, git, `gh`, ripgrep, jq, curl, openssh-client (see `TOOLS.md`) | Runs `opencode serve` on `0.0.0.0:4096`; executes agents and tools; owns sessions/permissions |
 | Host folder `~/Desktop/projects-opencode` | bind-mounted to `/workspace` | The **only** host folder the container can see; agents read/write projects here |
-| `docker/opencode.json` | OpenCode config mounted read-only at `/root/.config/opencode/opencode.json` | Providers, default model (`opencode-go/deepseek-v4.1-flash-fast`), permissions, `instructions: ["/workspace/global-rules/RULES.md"]` |
+| `docker/opencode.json` | OpenCode config mounted read-only at `/root/.config/opencode/opencode.json` | Providers, default model for primary agents (`opencode-go/deepseek-v4.1-flash`), permissions, `instructions: ["/workspace/global-rules/RULES.md"]` |
 | Host folder `~/Desktop/projects-opencode/global-skills` | bind-mounted read-only at `/root/.config/opencode/skills` | Global skills (`<skill-id>/SKILL.md`) discoverable by every project/agent |
+| Host folder `~/Desktop/projects-opencode/global-agents` | bind-mounted read-only at `/root/.config/opencode/agents` | Global agents/subagents (`<name>.md`); tracked copies in `global-agents/` |
 | `~/.local/share/opencode/auth.json` | bind-mounted read-only into container | OpenCode Go / deepseek API keys; imported into container DB on first boot |
 | `opencode-data` volume | mounted at `/root/.local/share/opencode` | Container DB (sessions, messages, imported credentials), logs |
 | `.env` (gitignored) | compose environment | `OPENCODE_SERVER_PASSWORD` (required), `GH_TOKEN` (optional), `LITELLM_API_KEY` (optional) |
@@ -38,17 +39,19 @@ The tracked `global-skills/` contains curated skills. Copy with `cp -Rn global-s
 2. **Environment:** in the repo root, if `.env` is missing copy `.env.example`. Fill `OPENCODE_SERVER_PASSWORD` with a long random value (`openssl rand -base64 32`). `GH_TOKEN` and `LITELLM_API_KEY` may stay empty.
 3. **Workspace + rules:**
    ```bash
-   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills
+   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills ~/Desktop/projects-opencode/global-agents
    [ -f ~/Desktop/projects-opencode/global-rules/RULES.md ] || printf '# Global Rules\n\n- Rules every agent session must follow.\n' > ~/Desktop/projects-opencode/global-rules/RULES.md
+   cp -Rn global-skills/. ~/Desktop/projects-opencode/global-skills/
+   cp -Rn global-agents/. ~/Desktop/projects-opencode/global-agents/
    ```
-   `global-skills/` must exist as a folder (bind-mount source). Keep only skill folders / `*.md` skills in it — a stray non-skill file at that root (e.g. `README.txt`) breaks skill discovery. Docs about skills belong in this repo, not inside `global-skills/`.
+   `global-skills/` and `global-agents/` must exist as folders (bind-mount sources). Keep only skill folders / `*.md` skills in `global-skills/` — a stray non-skill file at that root (e.g. `README.txt`) breaks skill discovery. Docs about skills belong in this repo, not inside `global-skills/`. `global-agents/*.md` are Markdown agent definitions (frontmatter `description`, `mode`, `model`, `permissions` + system prompt body).
 4. **Credentials file must exist** (even empty) or Docker creates a directory at the mount point:
    ```bash
    mkdir -p ~/.local/share/opencode
    [ -f ~/.local/share/opencode/auth.json ] || echo '{}' > ~/.local/share/opencode/auth.json
    ```
    With an OpenCode Go key it must be `{ "opencode-go": { "type": "api", "key": "oc_sk_..." } }`.
-5. **Choose the model.** `docker/opencode.json` defaults to `opencode-go/deepseek-v4.1-flash-fast`. If there is no `opencode-go` key in `auth.json`, change `"model"` to a free model such as `opencode/deepseek-v4.1-flash-free` (free tier has daily limits; no key required). Leave the LiteLLM provider alone unless replacing it with the user's own gateway.
+5. **Choose the model.** `docker/opencode.json` defaults primary agents to `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214); the curated global subagents in `global-agents/` override their own model to `opencode-go/deepseek-v4.1-flash-fast` (1214 Fast). If there is no `opencode-go` key in `auth.json`, change `"model"` to a free model such as `opencode/deepseek-v4.1-flash-free` and update the subagent frontmatter models too (free tier has daily limits; no key required). Leave the LiteLLM provider alone unless replacing it with the user's own gateway.
 6. **Start:** `docker compose up -d --build`, then wait for `healthy`:
    ```bash
    for i in $(seq 1 40); do [ "$(docker inspect -f '{{.State.Health.Status}}' opencode-server 2>/dev/null)" = healthy ] && break; sleep 1; done
@@ -102,6 +105,7 @@ Success = `wait HTTP 204`, reply contains `SMOKE_OK`, cleanup `204`. If the mode
 - **Change default model:** edit `"model"` in `docker/opencode.json` → `docker compose restart opencode` → confirm `GET /api/model/default?location[directory]=/workspace`.
 - **Add/edit global rules:** edit `~/Desktop/projects-opencode/global-rules/RULES.md` (no restart; applied before the next model request). Project rules go in `<project>/AGENTS.md`; skills in `<project>/.opencode/skills/<id>/SKILL.md`; custom agents in `<project>/.opencode/agents/<name>.md`.
 - **Add a global skill:** create `~/Desktop/projects-opencode/global-skills/<id>/SKILL.md` (folder name = skill ID, include frontmatter `name` + `description`; supporting files go beside `SKILL.md`). It is mounted read-only at `/root/.config/opencode/skills`, so every project sees it. Verify: `curl -u "opencode:$OPENCODE_SERVER_PASSWORD" "http://127.0.0.1:4096/api/skill?location[directory]=/workspace"` lists the ID after a short warm-up; ask an agent to use it and expect a `skill` tool call. Do not place README/notes files directly in `global-skills/`.
+- **Add a global subagent:** create `global-agents/<name>.md` in this repo with frontmatter `description`, `mode: subagent`, `model`, `permissions` and the system prompt as body; copy to `~/Desktop/projects-opencode/global-agents/` (mounted read-only at `/root/.config/opencode/agents`). Verify: `GET /api/agent?location[directory]=/workspace` lists `<name>` with `mode: subagent` (allow a few seconds warm-up after restart); prompt a primary agent to "use the `<name>` subagent" and check a child session appears (`GET /api/session?parentID=<parent>`). n8n notes: the node's Agent dropdown hides subagent-mode agents; the session permission preset must allow `subagent` (`Workspace Write`/`Full Auto`, or Custom JSON); subagents run in background child sessions and the parent may go idle before their report arrives, so don't gate a sync n8n turn on subagent output.
 - **Add an MCP server:** add under `mcp.servers` in `docker/opencode.json` (`type:"remote"` preferred; local commands must exist in the container, e.g. `npx`/`bunx`/`python3`). Secrets via `{env:VAR}` + compose `environment:`. Restart the container.
 - **Rotate `GH_TOKEN`:** update `.env` → `docker compose up -d` (recreate applies env) → `docker exec opencode-server gh auth status`. The container CMD runs `gh auth setup-git` so git HTTPS uses `gh auth git-credential` with `GH_TOKEN`.
 - **Rotate OpenCode Go key:** update `~/.local/share/opencode/auth.json` → `docker compose down -v && docker compose up -d` (the key is imported into the DB on first boot; a plain restart keeps the old key) → re-verify with a prompt. This wipes container sessions.
@@ -119,6 +123,8 @@ Success = `wait HTTP 204`, reply contains `SMOKE_OK`, cleanup `204`. If the mode
 | Agent/model dropdown "Error fetching options" in n8n | Load-options can't evaluate expressions; keep `(Keep Current / Default)` or type an expression like `{{ 'build' }}`. |
 | Models list empty right after start | Catalog still loading — wait a few seconds; `GET /api/model`. |
 | Global skills not listed in `/api/skill` | Wait a few seconds after restart; ensure `global-skills/<id>/SKILL.md` has frontmatter `description`; remove any non-skill files (README/notes) directly at the `global-skills/` root. |
+| Global subagent missing from `/api/agent` | Wait a few seconds after restart; check the file is in `~/Desktop/projects-opencode/global-agents/<name>.md`, has YAML frontmatter with `description` and `mode: subagent`, and the `global-agents` mount is present in `docker-compose.yml`. |
+| Subagent output not in the n8n reply | Subagents finish in background child sessions; the parent can go idle first. Poll the child or keep gated steps as separate primary sessions. |
 | n8n can't reach server | Credential URL must be reachable from the n8n host/container: `curl -u opencode:<pw> http://<host>:4096/api/info` (401 without creds = reachable). Check Tailscale on both sides. |
 
 ## Secrets you cannot invent
