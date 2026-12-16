@@ -11,6 +11,7 @@ If a required secret is missing (see [Secrets you cannot invent](#secrets-you-ca
 | `opencode-server` container | `debian:bookworm-slim` + OpenCode CLI `2.4.6` + Node 22/npm, Bun, Python 3, git, `gh`, ripgrep, jq, curl, openssh-client (see `TOOLS.md`) | Runs `opencode serve` on `0.0.0.0:4096`; executes agents and tools; owns sessions/permissions |
 | Host folder `~/Desktop/projects-opencode` | bind-mounted to `/workspace` | The **only** host folder the container can see; agents read/write projects here |
 | `docker/opencode.json` | OpenCode config mounted read-only at `/root/.config/opencode/opencode.json` | Providers, default model (`opencode-go/deepseek-v4.1-flash-fast`), permissions, `instructions: ["/workspace/global-rules/RULES.md"]` |
+| Host folder `~/Desktop/projects-opencode/global-skills` | bind-mounted read-only at `/root/.config/opencode/skills` | Global skills (`<skill-id>/SKILL.md`) discoverable by every project/agent |
 | `~/.local/share/opencode/auth.json` | bind-mounted read-only into container | OpenCode Go / deepseek API keys; imported into container DB on first boot |
 | `opencode-data` volume | mounted at `/root/.local/share/opencode` | Container DB (sessions, messages, imported credentials), logs |
 | `.env` (gitignored) | compose environment | `OPENCODE_SERVER_PASSWORD` (required), `GH_TOKEN` (optional), `LITELLM_API_KEY` (optional) |
@@ -33,9 +34,10 @@ If a required secret is missing (see [Secrets you cannot invent](#secrets-you-ca
 2. **Environment:** in the repo root, if `.env` is missing copy `.env.example`. Fill `OPENCODE_SERVER_PASSWORD` with a long random value (`openssl rand -base64 32`). `GH_TOKEN` and `LITELLM_API_KEY` may stay empty.
 3. **Workspace + rules:**
    ```bash
-   mkdir -p ~/Desktop/projects-opencode/global-rules
+   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills
    [ -f ~/Desktop/projects-opencode/global-rules/RULES.md ] || printf '# Global Rules\n\n- Rules every agent session must follow.\n' > ~/Desktop/projects-opencode/global-rules/RULES.md
    ```
+   `global-skills/` must exist as a folder (bind-mount source). Keep only skill folders / `*.md` skills in it — a stray non-skill file at that root (e.g. `README.txt`) breaks skill discovery. Docs about skills belong in this repo, not inside `global-skills/`.
 4. **Credentials file must exist** (even empty) or Docker creates a directory at the mount point:
    ```bash
    mkdir -p ~/.local/share/opencode
@@ -95,6 +97,7 @@ Success = `wait HTTP 204`, reply contains `SMOKE_OK`, cleanup `204`. If the mode
 - **Add a project folder:** `mkdir -p ~/Desktop/projects-opencode/<name>` → n8n working directory `/workspace/<name>`. Sessions keep the directory they were created with; delete/recreate the session to move it.
 - **Change default model:** edit `"model"` in `docker/opencode.json` → `docker compose restart opencode` → confirm `GET /api/model/default?location[directory]=/workspace`.
 - **Add/edit global rules:** edit `~/Desktop/projects-opencode/global-rules/RULES.md` (no restart; applied before the next model request). Project rules go in `<project>/AGENTS.md`; skills in `<project>/.opencode/skills/<id>/SKILL.md`; custom agents in `<project>/.opencode/agents/<name>.md`.
+- **Add a global skill:** create `~/Desktop/projects-opencode/global-skills/<id>/SKILL.md` (folder name = skill ID, include frontmatter `name` + `description`; supporting files go beside `SKILL.md`). It is mounted read-only at `/root/.config/opencode/skills`, so every project sees it. Verify: `curl -u "opencode:$OPENCODE_SERVER_PASSWORD" "http://127.0.0.1:4096/api/skill?location[directory]=/workspace"` lists the ID after a short warm-up; ask an agent to use it and expect a `skill` tool call. Do not place README/notes files directly in `global-skills/`.
 - **Add an MCP server:** add under `mcp.servers` in `docker/opencode.json` (`type:"remote"` preferred; local commands must exist in the container, e.g. `npx`/`bunx`/`python3`). Secrets via `{env:VAR}` + compose `environment:`. Restart the container.
 - **Rotate `GH_TOKEN`:** update `.env` → `docker compose up -d` (recreate applies env) → `docker exec opencode-server gh auth status`. The container CMD runs `gh auth setup-git` so git HTTPS uses `gh auth git-credential` with `GH_TOKEN`.
 - **Rotate OpenCode Go key:** update `~/.local/share/opencode/auth.json` → `docker compose down -v && docker compose up -d` (the key is imported into the DB on first boot; a plain restart keeps the old key) → re-verify with a prompt. This wipes container sessions.
@@ -111,6 +114,7 @@ Success = `wait HTTP 204`, reply contains `SMOKE_OK`, cleanup `204`. If the mode
 | LiteLLM receives literal `{env:...}` / `{file:...}` | `{env:VAR}` is substituted once; the env value must be the real key, not another template. `LITELLM_API_KEY` in `.env` holds the real key. |
 | Agent/model dropdown "Error fetching options" in n8n | Load-options can't evaluate expressions; keep `(Keep Current / Default)` or type an expression like `{{ 'build' }}`. |
 | Models list empty right after start | Catalog still loading — wait a few seconds; `GET /api/model`. |
+| Global skills not listed in `/api/skill` | Wait a few seconds after restart; ensure `global-skills/<id>/SKILL.md` has frontmatter `description`; remove any non-skill files (README/notes) directly at the `global-skills/` root. |
 | n8n can't reach server | Credential URL must be reachable from the n8n host/container: `curl -u opencode:<pw> http://<host>:4096/api/info` (401 without creds = reachable). Check Tailscale on both sides. |
 
 ## Secrets you cannot invent

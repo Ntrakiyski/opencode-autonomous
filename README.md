@@ -83,7 +83,7 @@ A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to
 5. **A GitHub token for `gh` (optional auth for a mandatory tool).** The image always includes the GitHub CLI (`gh`) and `git`; public clones work with no token. For authenticated `gh` commands, private repos, or `git push`, add a token as `GH_TOKEN` in `.env` — a fine-grained PAT limited to the repos the agent should touch, or `gh auth token` from an already logged-in host. Without it, `gh` is simply unauthenticated.
 6. **Host folders** (the bind mount source must exist):
    ```bash
-   mkdir -p ~/Desktop/projects-opencode/global-rules
+   mkdir -p ~/Desktop/projects-opencode/global-rules ~/Desktop/projects-opencode/global-skills
    printf '# Global Rules\n\n- Rules that every agent session must follow.\n' > ~/Desktop/projects-opencode/global-rules/RULES.md
    ```
    And the credentials file must exist even if empty (Docker would otherwise create a directory there):
@@ -158,15 +158,38 @@ Mounted at `/workspace` in the container (the only host folder the container can
 - A session's working directory is fixed when the session is created; reuse the same conversation key to continue it, or delete the session to start fresh at a new path.
 - The mount source is `~/Desktop/projects-opencode` on macOS; on Linux/Windows adjust the path in `docker-compose.yml` (e.g. `${HOME}/projects-opencode`).
 
-### Global rules
+### Global rules and skills
 
-`docker/opencode.json` declares:
+**Global rules** — `docker/opencode.json` declares:
 
 ```json
 "instructions": ["/workspace/global-rules/RULES.md"]
 ```
 
 So every session — any working directory, agent or model, sync or async, including subagents — gets `global-rules/RULES.md` in its prompt context. Edit the file on the host and it applies before the next model request (no restart/rebuild). A project's own `AGENTS.md`, skills in `.opencode/skills/`, and custom agents in `.opencode/agents/` layer on top. Rules are guidance; hard limits come from permissions.
+
+**Global skills** — `docker-compose.yml` mounts `~/Desktop/projects-opencode/global-skills` read-only at `/root/.config/opencode/skills`, OpenCode's global skills directory. Every project and agent can discover these skills. Add one folder per skill:
+
+```text
+~/Desktop/projects-opencode/global-skills/
+└── <skill-id>/
+    ├── SKILL.md          # required
+    ├── scripts/…         # optional supporting files
+    └── references/…      # optional supporting files
+```
+
+```markdown
+---
+name: Site Copy
+description: Write website copy in our brand voice. Use for landing pages, emails, product descriptions.
+---
+
+Read `references/brand-voice.md`, then draft the copy the user asks for.
+```
+
+- The **folder name is the skill ID** (lowercase kebab-case); the agent sees only `name` + `description` and loads the body via the `skill` tool (or `@<skill-id>` in a prompt). Always include a `description` or the skill is not advertised.
+- Put **only skill folders / `*.md` skills** in `global-skills/` — do not drop READMEs or other files at that root (a stray `README.txt` there broke discovery in testing; keep docs here instead).
+- Changes are picked up live (new session is safest). The mount is read-only inside the container, so agents can't modify global skills; edit from the host. Project-specific skills go in `<project>/.opencode/skills/`.
 
 ## Models and providers
 
@@ -211,6 +234,7 @@ So every session — any working directory, agent or model, sync or async, inclu
 | Host | Container | Mode | Responsibility |
 | --- | --- | --- | --- |
 | `~/Desktop/projects-opencode` | `/workspace` | rw | The only host folder visible to the container; agent output lands here |
+| `~/Desktop/projects-opencode/global-skills` | `/root/.config/opencode/skills` | ro | Global skills available to every project/agent |
 | `./docker/opencode.json` | `/root/.config/opencode/opencode.json` | ro | Providers, default model, permissions, global instructions |
 | `~/.local/share/opencode/auth.json` | `/root/.local/share/opencode/auth.json` | ro | OpenCode Go / deepseek keys (imported into DB on first boot) |
 | volume `opencode-data` | `/root/.local/share/opencode` | rw | Container DB: sessions, messages, imported credentials, logs |
@@ -235,6 +259,7 @@ Port `4096` is published on `0.0.0.0`, so the server is reachable locally, on Ta
 | Agent dropdown "Error fetching options" | Expression directory isn't evaluated for option lists; keep `(Keep Current / Default)` or use an expression like `{{ 'build' }}`. |
 | n8n can't reach the server | Confirm the credential URL is the Tailscale IP, and n8n's host/container can reach it (`curl` `/api/info` from there → 401 without creds is fine). |
 | No models listed | Wait a few seconds after container start for the catalog to load; check `/api/model`. |
+| Global skill not listed in `/api/skill` | Wait a few seconds after restart; check the skill folder has `SKILL.md` with a `description`; make sure no non-skill files (README/docs) sit directly in `global-skills/`. |
 | `gh: not logged in` | Add `GH_TOKEN` to `.env` and run `docker compose up -d`. |
 
 ## Verified setup (author's machine)
