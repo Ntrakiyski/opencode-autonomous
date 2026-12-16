@@ -189,7 +189,32 @@ Read `references/brand-voice.md`, then draft the copy the user asks for.
 
 - The **folder name is the skill ID** (lowercase kebab-case); the agent sees only `name` + `description` and loads the body via the `skill` tool (or `@<skill-id>` in a prompt). Always include a `description` or the skill is not advertised.
 - Put **only skill folders / `*.md` skills** in `global-skills/` — do not drop READMEs or other files at that root (a stray `README.txt` there broke discovery in testing; keep docs here instead).
-- Changes are picked up live (new session is safest). The mount is read-only inside the container, so agents can't modify global skills; edit from the host. Project-specific skills go in `<project>/.opencode/skills/`.
+- Changes are picked up live (new session is safest). The discovery mount is read-only, but the skills are also reachable through the writable /workspace parent; see Development skills and browser verification. Project-specific skills go in `<project>/.opencode/skills/`.
+
+## Development skills and browser verification
+
+The curated `global-skills/` in this repository contain Fractals-specific instructions for high-level planning, autonomous task execution, debugging, verification, technical review, and headless Playwright testing. They are original, focused instructions inspired by [planning-and-task-breakdown](https://github.com/addyosmani/agent-skills/tree/main/skills/planning-and-task-breakdown), [Superpowers](https://github.com/obra/superpowers), and [Playwright CLI](https://github.com/microsoft/playwright-cli). They are not copies or drop-in installs of those upstream skills.
+
+n8n owns the high-level plan approval and staging decision. Once approved, the development role breaks the work into tasks and implements and verifies them without per-task owner approval. Preserve the existing n8n JSON contracts and route blockers to the workflow. Skills are instructions, not a workflow engine or a replacement for validation.
+
+After pulling this repository on the Docker host, copy the curated skills into the existing global skills folder (existing skills are never overwritten by this command):
+
+```bash
+mkdir -p ~/Desktop/projects-opencode/global-skills
+cp -Rn global-skills/. ~/Desktop/projects-opencode/global-skills/
+```
+
+The mount is read-only at `/root/.config/opencode/skills`, but the same host directory is also reachable through the writable `/workspace/global-skills` parent mount. Therefore it is not protected from agent edits by the read-only discovery mount alone.
+
+Rebuild and verify on the host:
+
+```bash
+docker compose up -d --build
+docker exec opencode-server playwright --version
+docker exec opencode-server playwright cli --help
+```
+
+The image installs Playwright 1.59.1 and Chromium with OS dependencies. Run a real headless browser smoke test on the target architecture before relying on it; the image build and browser have not been verified by this change. A project may need a different matching browser version for its own pinned Playwright. Keep screenshots and traces under a request-specific worktree artifact directory and return their paths with the check evidence. Functional assertions and visual interpretation are distinct: visual review requires a vision-capable model and an image input path. Never mark blocked browser testing as passed. The mounted skills are discoverable after copying; explicitly tell each n8n role to load its relevant skill, and allow the `skill` and shell tools as needed. n8n workflows are outside this repository.
 
 ## Models and providers
 

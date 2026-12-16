@@ -97,3 +97,7 @@ docker exec opencode-server sh -c '
     printf "%-10s %s\n" "$c" "$(command -v $c 2>/dev/null || echo missing)"
   done'
 ```
+
+## Headless browser verification
+
+The Dockerfile adds pinned `playwright@1.59.1`, Chromium and its Linux dependencies via `playwright install --with-deps chromium`. Use `playwright --version` and `playwright cli --help` to inspect the installed CLI. This is a global browser utility; individual projects should use their own test dependencies and matching browser revisions. The image build and real browser launch require verification on the host. See the README for setup and skills.

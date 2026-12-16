@@ -1,0 +1,8 @@
+---
+name: fractals-web-verification
+description: Test changed web interfaces with headless Playwright through the terminal, capture desktop and mobile screenshots, and report evidence.
+---
+# Headless website verification
+Use the request worktree, project instructions, and approved criteria. Prefer the project's pinned Playwright and existing tests. The container also provides a pinned global Playwright CLI and Chromium; use `playwright --version` and `playwright cli --help` to discover available commands. Install project dependencies only as appropriate for the project. If the project's Playwright version differs from the preinstalled browser revision, use that project's documented browser installation; do not silently substitute versions.
+Start the local preview from this worktree using the project's documented command, wait for readiness, and keep it separate from other running requests. Use shell-driven headless Playwright to visit changed routes, exercise representative interactions, assert meaningful expected states, capture console/page errors, and take desktop and mobile screenshots. Use local/test data and do not submit real customer transactions.
+Save artifacts under a request-specific directory in the worktree, e.g. `.artifacts/<request-id>/`, and report paths plus commands and results. Do not treat screenshots alone as visual approval: inspect them only if image input is supported, otherwise report that visual assessment is unavailable. Stop only processes started by this task. If browser installation, preview startup or required access fails, report blocked with the error; never substitute an unrelated staging site for the request worktree.

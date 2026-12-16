@@ -28,6 +28,10 @@ If a required secret is missing (see [Secrets you cannot invent](#secrets-you-ca
 - **When changing behaviour:** update `README.md` / `TOOLS.md` in the same change. Keep `OPENCODE_VERSION` pinned.
 - **The global rules file** (`~/Desktop/projects-opencode/global-rules/RULES.md`) is guidance for agent sessions, not a sandbox; hard limits belong in permissions.
 
+## Development-loop skills
+
+The tracked `global-skills/` contains curated skills. Copy with `cp -Rn global-skills/. ~/Desktop/projects-opencode/global-skills/` without overwriting existing skills. The host skills folder is also reachable via the writable `/workspace/global-skills`; the read-only discovery mount alone does not enforce immutability. The Dockerfile provides a pinned Playwright CLI and Chromium; rebuild and verify browser launch on the target host before claiming success. n8n grants high-level plan approval, and the development agent autonomously breaks the approved work into tasks; no approval per task. Preserve the n8n response schema and report blockers honestly.
+
 ## Bootstrap (idempotent checklist)
 
 1. **Docker running:** `docker info` succeeds; otherwise start Docker Desktop (`open -a Docker` on macOS) and wait until it responds.

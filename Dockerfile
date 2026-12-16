@@ -24,6 +24,13 @@ ARG OPENCODE_VERSION=2.4.6
 RUN curl -fsSL https://opencode.ai/v2/install | bash -s -- --version "${OPENCODE_VERSION}" --no-modify-path
 ENV PATH="/root/.opencode/bin:${PATH}"
 
+# Headless browser for web verification; version is deliberately pinned.
+ARG PLAYWRIGHT_VERSION=1.59.1
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN npm install -g "playwright@${PLAYWRIGHT_VERSION}" \
+ && playwright install --with-deps chromium \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /workspace
 EXPOSE 4096
 
