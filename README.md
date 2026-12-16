@@ -1,3 +1,50 @@
+# OpenCode Autonomous
+
+### From client request to working software — with your team in control
+
+**A self-hosted coding employee for the way an agency actually works.** OpenCode Autonomous provides the coding runtime behind a development loop orchestrated in n8n: understand the request, inspect the project, plan, build, test, review and iterate.
+
+A client can describe an improvement in everyday language. The system can turn that request into a project-specific plan, carry out approved work in a dedicated Git worktree, and bring the right decisions back to the owner.
+
+> **The vision:** let people focus on client conversations and decisions while an autonomous coding system handles the development work between them.
+
+### The delivery loop
+
+```mermaid
+flowchart TD
+    A["Client request via Gmail"] --> B["n8n identifies the project"]
+    B --> C["Create request branch and worktree"]
+    C --> D["Plan with OpenCode"]
+    D --> E{"Owner reviews plan via Telegram"}
+    E -- "Revise" --> D
+    E -- "Approve" --> F["Develop and test"]
+    F --> G["Technical review"]
+    G -- "Fix findings" --> F
+    G -- "Ready" --> H{"Owner approves staging"}
+    H --> I["Deliver to project staging"]
+    I --> J["Client reviews and gives feedback"]
+    J --> F
+```
+
+Planning, development and technical review have distinct responsibilities. n8n makes the handoffs and decisions visible; OpenCode runs the coding sessions against the project workspace. Follow-up feedback belongs to the same improvement and can continue in its existing worktree.
+
+### Built for an agency with multiple projects
+
+- **Human requests, project context:** connect an incoming request to the right repository and its instructions.
+- **A dedicated workspace per improvement:** create a Git branch and worktree before planning, then keep the work together through feedback.
+- **A development loop:** plan, implement, run checks, review findings and repeat.
+- **Human decisions where they matter:** use n8n to route plan reviews, questions and staging approvals to the owner.
+- **A client feedback cycle:** share a staging URL and continue improving the same request as feedback arrives.
+- **Project learning:** capture lessons from sessions to inform project instructions, tools and future work.
+
+### What's in this repository
+
+This repository provides the **self-hosted OpenCode V2 runtime**: a Docker image and Compose setup, project workspace mount, model and provider configuration, persistent session data, and instructions for connecting the OpenCode community node in n8n.
+
+**n8n workflows are maintained outside this repository.** The Gmail, Telegram, Git worktree, review, staging and feedback steps shown above describe the intended end-to-end system; they require their own workflows and integrations. A working n8n-to-OpenCode session is the starting point, not evidence that every stage is already deployed.
+
+---
+
 # OpenCode Server for n8n
 
 A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to be triggered from **n8n** with the community node [`n8n-nodes-opencode-v2`](https://github.com/aorizondo/n8n-nodes-opencode-v2). Agents execute inside the container and can only touch one host folder, mounted as `/workspace` (default on macOS: `~/Desktop/projects-opencode`).
