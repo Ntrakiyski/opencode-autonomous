@@ -1,0 +1,14 @@
+{
+  "name": "opencode-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dockerized OpenCode V2 server for n8n on macOS (Tailscale + OpenCode Go)",
+  "scripts": {
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:restart": "docker compose restart opencode",
+    "docker:logs": "docker compose logs -f --tail=100",
+    "docker:rebuild": "docker compose up -d --build",
+    "docker:reset": "docker compose down -v && docker compose up -d"
+  }
+}

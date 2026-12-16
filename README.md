@@ -1,0 +1,200 @@
+# OpenCode Server for n8n
+
+A self-hosted **OpenCode V2** coding-agent server running in Docker, designed to be triggered from **n8n** with the community node [`n8n-nodes-opencode-v2`](https://github.com/aorizondo/n8n-nodes-opencode-v2). Agents execute inside the container and can only touch one host folder, mounted as `/workspace` (default on macOS: `~/Desktop/projects-opencode`).
+
+```
+┌─────────┐   Basic auth over your network   ┌──────────────────────────────┐
+│   n8n   │ ───────────────────────────────▶ │  opencode-server (Docker)     │
+│ OpenCode│   http://<TAILSCALE_IP>:4096     │  Debian 12 slim               │
+│ V2 node │ ◀─────────────────────────────── │  OpenCode 2.4.6 + tools       │
+└─────────┘   reply / sessionId / status      └──────────────┬───────────────┘
+                                                              │ bind mount
+                                              ~/Desktop/projects-opencode ◀▶ /workspace
+```
+
+- **n8n** lives outside this repo. It holds the workflow, the OpenCode V2 node and the credential.
+- **This repo** owns the OpenCode side: container image, compose file, OpenCode config, secrets and docs.
+
+## Prerequisites
+
+### Required
+
+1. **Docker Desktop** (macOS/Windows) or Docker Engine + Compose v2 (Linux), running.
+   - Native architecture only (`arm64` on Apple Silicon); do not use `--platform=linux/amd64`.
+   - ~1.2 GB disk for the image; 2 GB RAM is plenty (the container idles at ~175 MB).
+   - Host port **4096** must be free.
+2. **At least one model provider** inside OpenCode (see [Models and providers](#models-and-providers)):
+   - **Free — no key, no subscription:** OpenCode's free models work out of the box with daily usage limits, e.g. `opencode/deepseek-v4.1-flash-free`. Select one in the n8n node under **Options → Model**, or set it as default in `docker/opencode.json`.
+   - **OpenCode Go subscription (optional, paid):** API key from the [OpenCode Console](https://opencode.ai/console) in `~/.local/share/opencode/auth.json`. Required only if you want the repo's default model, `opencode-go/deepseek-v4.1-flash-fast`. Without a subscription, change `"model"` in `docker/opencode.json` to a free model such as `opencode/deepseek-v4.1-flash-free`.
+   - **LiteLLM / any OpenAI-compatible gateway (optional):** the `providers.litellm` block in `docker/opencode.json` is the author's example gateway (`litellm.gccssofia.com`). Provide `LITELLM_API_KEY` in `.env`, or replace/remove that provider block for your own setup.
+3. **A network path from n8n to this host's port 4096.** The container publishes `0.0.0.0:4096`, protected by HTTP Basic auth. Common options:
+   - **Tailscale (recommended when n8n is on another machine):** install Tailscale on the Docker host and make sure the n8n machine/container is on the same tailnet. Use `http://<TAILSCALE_IP>:4096` (find it with `tailscale ip -4`).
+   - **n8n on the same machine:** `http://127.0.0.1:4096`.
+   - **n8n in Docker on the same machine:** `http://host.docker.internal:4096`.
+   - **n8n Cloud / elsewhere without a VPN:** put a tunnel (Cloudflare Tunnel, Tailscale Funnel, …) with its own auth in front of `:4096`.
+4. **n8n (self-hosted)** with the community node installed: **Settings → Community Nodes → Install** → `n8n-nodes-opencode-v2`.
+5. **A GitHub token for `gh` (optional auth for a mandatory tool).** The image always includes the GitHub CLI (`gh`) and `git`; public clones work with no token. For authenticated `gh` commands, private repos, or `git push`, add a token as `GH_TOKEN` in `.env` — a fine-grained PAT limited to the repos the agent should touch, or `gh auth token` from an already logged-in host. Without it, `gh` is simply unauthenticated.
+6. **Host folders** (the bind mount source must exist):
+   ```bash
+   mkdir -p ~/Desktop/projects-opencode/global-rules
+   printf '# Global Rules\n\n- Rules that every agent session must follow.\n' > ~/Desktop/projects-opencode/global-rules/RULES.md
+   ```
+   And the credentials file must exist even if empty (Docker would otherwise create a directory there):
+   ```bash
+   mkdir -p ~/.local/share/opencode
+   echo '{}' > ~/.local/share/opencode/auth.json   # only if you don't use OpenCode Go
+   ```
+   To use OpenCode Go, write the key into `~/.local/share/opencode/auth.json` instead:
+   ```json
+   { "opencode-go": { "type": "api", "key": "oc_sk_your_new_key" } }
+   ```
+
+### Not required
+
+- No OpenCode CLI on the host — it runs inside the image.
+- No Tailscale account strictly needed if n8n runs on the same machine.
+- No `@opencode/client`, Bun or Node on the host — the n8n node talks to the server directly over HTTP.
+
+## Repo contents
+
+| Path | Purpose |
+| --- | --- |
+| `Dockerfile` | Image recipe: `debian:bookworm-slim` + Node 22/npm/npx, Bun, Python 3, git, **gh (GitHub CLI)**, ripgrep, jq, curl, openssh-client, and the pinned OpenCode CLI (`2.4.6`). No secrets baked in. |
+| `docker-compose.yml` | Runs `opencode-server` on `0.0.0.0:4096`, injects env, mounts config/credentials/workspace, healthcheck, persistent data volume. |
+| `docker/opencode.json` | Container OpenCode config: providers, default model, permissions/policies, global instructions. |
+| `TOOLS.md` | Every tool/command included in the image, versions, why, and how to add more. |
+| `AGENTS.md` | Machine-oriented instructions for AI agents that set up, operate, verify or extend this repo (bootstrap checklist, API smoke test, recipes, pitfalls). |
+| `.env` (gitignored) / `.env.example` | `OPENCODE_SERVER_PASSWORD` (required), `GH_TOKEN` (optional), `LITELLM_API_KEY` (optional). |
+| `package.json` | Optional convenience scripts (`bun run docker:up`, etc.). Plain `docker compose` works too. |
+
+## Quick start
+
+```bash
+cp .env.example .env          # set OPENCODE_SERVER_PASSWORD (required); GH_TOKEN / LITELLM_API_KEY optional
+# create ~/Desktop/projects-opencode/global-rules/RULES.md and auth.json (see Prerequisites)
+docker compose up -d --build  # build image and start (or: bun run docker:up)
+docker compose ps             # should show healthy
+```
+
+Health check (replace `<TAILSCALE_IP>` with your host IP / `127.0.0.1`):
+
+```bash
+curl -u "opencode:$OPENCODE_SERVER_PASSWORD" http://<TAILSCALE_IP>:4096/api/info
+```
+
+Day-2 commands:
+
+```bash
+docker compose logs -f        # follow server log
+docker compose restart opencode
+docker compose down           # stop, keep container sessions
+docker compose down -v        # stop + wipe container DB/credentials (see notes)
+docker compose up -d --build  # rebuild image (Dockerfile / tool changes)
+```
+
+## n8n credential (OpenCode V2 API node)
+
+| Field | Value |
+| --- | --- |
+| Server URL | `http://<TAILSCALE_IP>:4096` (or `http://127.0.0.1:4096` if n8n is on this machine, `http://host.docker.internal:4096` for Docker Desktop containers) |
+| Username | `opencode` |
+| Password | `OPENCODE_SERVER_PASSWORD` from `.env` |
+
+**Test** calls `GET /api/info`.
+
+## Workspace — `~/Desktop/projects-opencode`
+
+Mounted at `/workspace` in the container (the only host folder the container can see). Use **container paths** as the node's *Working Directory*:
+
+- `/workspace/<project>` — e.g. `/workspace/etera`. Create `~/Desktop/projects-opencode/<project>` on the host before the first session (otherwise OpenCode returns `LocationNotFoundError`).
+- `/workspace/global-rules/RULES.md` — global rules (see below).
+- A session's working directory is fixed when the session is created; reuse the same conversation key to continue it, or delete the session to start fresh at a new path.
+- The mount source is `~/Desktop/projects-opencode` on macOS; on Linux/Windows adjust the path in `docker-compose.yml` (e.g. `${HOME}/projects-opencode`).
+
+### Global rules
+
+`docker/opencode.json` declares:
+
+```json
+"instructions": ["/workspace/global-rules/RULES.md"]
+```
+
+So every session — any working directory, agent or model, sync or async, including subagents — gets `global-rules/RULES.md` in its prompt context. Edit the file on the host and it applies before the next model request (no restart/rebuild). A project's own `AGENTS.md`, skills in `.opencode/skills/`, and custom agents in `.opencode/agents/` layer on top. Rules are guidance; hard limits come from permissions.
+
+## Models and providers
+
+- **Free models:** enabled through OpenCode's `opencode` provider, no credentials needed, subject to daily usage limits — e.g. `opencode/deepseek-v4.1-flash-free`, `opencode/muse-ember-1.1-free`, `opencode/flint-v1.1-free`. Verified in this container: a prompt to `opencode/deepseek-v4.1-flash-free` returns normally. Pick one per message in the node (**Options → Model**) or make it default.
+- **Default in this repo:** `opencode-go/deepseek-v4.1-flash-fast` (OpenCode Go subscription). Change `"model"` in `docker/opencode.json` if you don't have a subscription.
+- **OpenCode Go credentials:** `~/.local/share/opencode/auth.json` is mounted read-only. The key is **imported into the container DB on first boot** — a plain restart keeps the old key. After rotating the key: `docker compose down -v && docker compose up -d` (wipes container sessions) or update it via the credential API.
+- **LiteLLM models (optional):** `providers.litellm` with `apiKey: "{env:LITELLM_API_KEY}"`; set the key in `.env` or replace the provider block with your own gateway. Selectable per message in the node under **Options → Model**.
+- List available models: `GET /api/model?location[directory]=/workspace`; default model: `GET /api/model/default?location[directory]=/workspace`.
+
+## Using the n8n node (cheat sheet)
+
+**Sync — wait for the reply**
+- Resource **Chat** → **Send Message**; Conversation Key = raw key (e.g. `opencode-lab-001`; the node derives `ses_n8n_opencode-lab-001`), Message = prompt, Working Directory = `/workspace/<project>`, Permissions = `Workspace Write` or `Full Auto`.
+- Output: `reply`, `sessionId`, `status`, `toolsUsed`, `cost`, `tokens`, `agent`, `model`.
+
+**Async — fire and forget**
+- Resource **Session** → **Send Prompt**; Session ID = full id or empty for a new session (e.g. `{{ 'ses_n8n_' + $json.conversationKey }}`), **Wait for Completion = OFF**.
+- Returns immediately: `{ sessionId, messageId, status: "running" }`.
+- Later: **Session** → **Get Result** with `sessionId` + `messageId` (empty messageId = latest prompt). It checks once — loop with a Wait node while `status == "running"`.
+
+**Session operations need a full `ses_…` id** (not the raw conversation key); Chat → Send Message is the only place the raw key is used.
+
+**Permissions presets** (the node applies them as session rules after agent/project rules, last matching wins):
+
+| Preset | Effect |
+| --- | --- |
+| `Read Only` (default) | read/search/web only |
+| `Workspace Write` | edits files, no shell |
+| `Full Auto` | everything, but denies `question` and `external_directory` |
+| `Agent Defaults` | keep server/agent rules |
+| `Custom (JSON)` | your own ruleset (e.g. allow `question` or specific MCP tools) |
+
+**Fetching files created by the agent** — HTTP Request node (not in the OpenCode node):
+
+- Read: `GET http://<TAILSCALE_IP>:4096/api/fs/read/<project>/<file>?location[directory]=/workspace` with **Basic Auth** (`opencode` / `OPENCODE_SERVER_PASSWORD`), Response Format = **File** (binary `data`) or **Text**.
+- List: `GET /api/fs/list?location[directory]=/workspace/<project>` → `{ data: [{ path, type }] }`.
+- Find: `GET /api/fs/find?location[directory]=/workspace/<project>&query=<name>`.
+- The same files are directly on the host under `~/Desktop/projects-opencode/<project>/`.
+
+## Mounts and env at a glance
+
+| Host | Container | Mode | Responsibility |
+| --- | --- | --- | --- |
+| `~/Desktop/projects-opencode` | `/workspace` | rw | The only host folder visible to the container; agent output lands here |
+| `./docker/opencode.json` | `/root/.config/opencode/opencode.json` | ro | Providers, default model, permissions, global instructions |
+| `~/.local/share/opencode/auth.json` | `/root/.local/share/opencode/auth.json` | ro | OpenCode Go / deepseek keys (imported into DB on first boot) |
+| volume `opencode-data` | `/root/.local/share/opencode` | rw | Container DB: sessions, messages, imported credentials, logs |
+
+| Env var | Required | Used for |
+| --- | --- | --- |
+| `OPENCODE_SERVER_PASSWORD` | yes | Basic-auth password for the API (`opencode` is the fixed username) |
+| `GH_TOKEN` | no | GitHub CLI (`gh`) auth inside the container + git HTTPS push/pull (`gh auth setup-git` runs at container start with `gh auth git-credential`). Empty = `gh` unauthenticated; public git clone still works. Rotate in `.env` then `docker compose up -d`. |
+| `LITELLM_API_KEY` | no | Substituted into `docker/opencode.json` as `{env:LITELLM_API_KEY}` for the optional `providers.litellm` block |
+
+Port `4096` is published on `0.0.0.0`, so the server is reachable locally, on Tailscale and on the LAN — all gated by Basic auth. Keep `OPENCODE_SERVER_PASSWORD` strong. Docker Desktop must be running; `restart: unless-stopped` brings the container back on login.
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `LocationNotFoundError: Location not found: /workspace/<project>` | Folder missing on host. `mkdir -p ~/Desktop/projects-opencode/<project>` and rerun (delete the broken session if needed). |
+| `OpenCode did not accept the message within 300s` | Same as above (location missing) or a project loaded slow plugin prompt hooks. Check `docker compose logs`. |
+| `Expected a string starting with "ses" at "id"` | You passed a conversation key to a **Session** operation; use full `ses_…` id. |
+| `provider.auth ... API key has expired` for OpenCode Go | New key in `auth.json` then `docker compose down -v && docker compose up -d`. |
+| Free model refuses with a rate/usage message | Daily free-tier limit reached — wait for reset or pick another model (`opencode/*-free` or a subscription model). |
+| Agent dropdown "Error fetching options" | Expression directory isn't evaluated for option lists; keep `(Keep Current / Default)` or use an expression like `{{ 'build' }}`. |
+| n8n can't reach the server | Confirm the credential URL is the Tailscale IP, and n8n's host/container can reach it (`curl` `/api/info` from there → 401 without creds is fine). |
+| No models listed | Wait a few seconds after container start for the catalog to load; check `/api/model`. |
+| `gh: not logged in` | Add `GH_TOKEN` to `.env` and run `docker compose up -d`. |
+
+## Verified setup (author's machine)
+
+- OpenCode `2.4.6` in container, Debian 12 slim, Node 22, Bun, Python 3.11, git, gh 2.23, rg, jq; native arm64.
+- OpenCode Go default `opencode-go/deepseek-v4.1-flash-fast` answers; free model `opencode/deepseek-v4.1-flash-free` answers without a subscription (`FREE_OK`); LiteLLM models also available.
+- `gh auth status` in the container reports logged in via `GH_TOKEN`; `gh api user` works; git HTTPS credential helper set.
+- Global `RULES.md` loaded into a session in `/workspace/etera` (the model quoted the rules verbatim).
+- n8n community node: Chat sync, Send Prompt async, Get Result, session persistence, per-project working dir, file creation + read via `/api/fs/read`.
+- Tailscale reachability confirmed from another tailnet host (`HTTP 401` unauthenticated).

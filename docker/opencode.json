@@ -1,0 +1,101 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permission": {
+    "bash": {
+      "*": "allow",
+      "rm *": "deny"
+    },
+    "edit": "allow",
+    "read": "allow"
+  },
+  "providers": {
+    "litellm": {
+      "name": "LiteLLM Sofia",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://litellm.gccssofia.com/v1",
+        "apiKey": "{env:LITELLM_API_KEY}"
+      },
+      "models": {
+        "codex/claude-opus-5.5": {
+          "name": "claude-opus-5.5",
+          "capabilities": {
+            "tools": true
+          },
+          "limit": {
+            "input": 200000,
+            "output": 128000
+          }
+        },
+        "codex/claude-sonnet-5.5": {
+          "name": "claude-sonnet-5.5",
+          "capabilities": {
+            "tools": true
+          },
+          "limit": {
+            "input": 200000,
+            "output": 128000
+          }
+        },
+        "codex/gpt-6.1-sol": {
+          "name": "gpt-6.1-sol",
+          "capabilities": {
+            "tools": true
+          },
+          "limit": {
+            "input": 922000,
+            "output": 128000
+          },
+          "package": "@opencode/ai/providers/openai-compatible/responses"
+        },
+        "codex/gpt-6-luna": {
+          "name": "gpt-6-luna",
+          "capabilities": {
+            "tools": true
+          },
+          "limit": {
+            "input": 922000,
+            "output": 128000
+          },
+          "package": "@opencode/ai/providers/openai-compatible/responses"
+        },
+        "bots/gemini-4-argon": {
+          "name": "gemini-4-argon",
+          "capabilities": {
+            "tools": true
+          },
+          "limit": {
+            "input": 200000,
+            "output": 65536
+          }
+        }
+      }
+    }
+  },
+  "model": "opencode-go/deepseek-v4.1-flash-fast",
+  "policies": [
+    {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "provider.use",
+      "resource": "opencode-go",
+      "effect": "allow"
+    },
+    {
+      "action": "provider.use",
+      "resource": "opencode",
+      "effect": "allow"
+    },
+    {
+      "action": "provider.use",
+      "resource": "litellm",
+      "effect": "allow"
+    }
+  ],
+  "instructions": [
+    "/workspace/global-rules/RULES.md"
+  ]
+}

@@ -1,0 +1,32 @@
+services:
+  opencode:
+    build: .
+    image: opencode-local:2.4.6
+    container_name: opencode-server
+    restart: unless-stopped
+    environment:
+      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?OPENCODE_SERVER_PASSWORD missing in .env}
+      # Optional: only needed if you keep the litellm provider in docker/opencode.json
+      LITELLM_API_KEY: ${LITELLM_API_KEY:-}
+      # GitHub CLI + git-over-HTTPS auth inside the container (optional; empty = unauthenticated)
+      GH_TOKEN: ${GH_TOKEN:-}
+    ports:
+      - "0.0.0.0:4096:4096"
+    volumes:
+      # ONLY this Desktop folder is visible to the container, at /workspace
+      - "${HOME}/Desktop/projects-opencode:/workspace"
+      # Container-specific OpenCode config (same providers/model as host, no Mac-only MCP servers)
+      - "./docker/opencode.json:/root/.config/opencode/opencode.json:ro"
+      # opencode-go / deepseek credentials (read-only)
+      - "${HOME}/.local/share/opencode/auth.json:/root/.local/share/opencode/auth.json:ro"
+      # Session history + database persist across container restarts
+      - opencode-data:/root/.local/share/opencode
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -m 3 -u \"opencode:$$OPENCODE_SERVER_PASSWORD\" http://127.0.0.1:4096/api/info >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+volumes:
+  opencode-data:

@@ -1,0 +1,118 @@
+# AGENTS.md — instructions for AI agents working with this repo
+
+This repository provisions and runs a self-hosted **OpenCode V2** agent server in Docker, meant to be triggered from **n8n** (community node `n8n-nodes-opencode-v2`). You are probably an AI agent asked to set it up, run it, verify it, extend it, or debug it. Follow this file instead of asking a human for step-by-step instructions.
+
+If a required secret is missing (see [Secrets you cannot invent](#secrets-you-cannot-invent)), stop and ask for that one value. Everything else is yours to do.
+
+## Components
+
+| Component | What it is | Responsibility |
+| --- | --- | --- |
+| `opencode-server` container | `debian:bookworm-slim` + OpenCode CLI `2.4.6` + Node 22/npm, Bun, Python 3, git, `gh`, ripgrep, jq, curl, openssh-client (see `TOOLS.md`) | Runs `opencode serve` on `0.0.0.0:4096`; executes agents and tools; owns sessions/permissions |
+| Host folder `~/Desktop/projects-opencode` | bind-mounted to `/workspace` | The **only** host folder the container can see; agents read/write projects here |
+| `docker/opencode.json` | OpenCode config mounted read-only at `/root/.config/opencode/opencode.json` | Providers, default model (`opencode-go/deepseek-v4.1-flash-fast`), permissions, `instructions: ["/workspace/global-rules/RULES.md"]` |
+| `~/.local/share/opencode/auth.json` | bind-mounted read-only into container | OpenCode Go / deepseek API keys; imported into container DB on first boot |
+| `opencode-data` volume | mounted at `/root/.local/share/opencode` | Container DB (sessions, messages, imported credentials), logs |
+| `.env` (gitignored) | compose environment | `OPENCODE_SERVER_PASSWORD` (required), `GH_TOKEN` (optional), `LITELLM_API_KEY` (optional) |
+| n8n | outside this repo | Calls `http://<HOST>:4096` with Basic auth `opencode:<OPENCODE_SERVER_PASSWORD>` |
+
+## Hard rules
+
+- **Never commit or print secrets.** `.env`, real tokens and keys stay out of git, logs and chat. Use `{env:VAR}` in `docker/opencode.json` and `${VAR}` in `docker-compose.yml`; never inline a key into a tracked file.
+- **Never delete user data.** Do not remove files in `~/Desktop/projects-opencode` unless explicitly asked. Delete only the test sessions you created (`DELETE /api/session/{id}`).
+- **Do not run `docker compose down -v`** unless rotating OpenCode Go credentials / explicitly asked — it wipes the container DB and all session history.
+- **No architecture emulation.** Do not add `--platform=linux/amd64`; the image must stay native (`arm64` on Apple Silicon).
+- **Keep ports/mounts stable**: `0.0.0.0:4096:4096`, host `~/Desktop/projects-opencode` → `/workspace`, container user root, Basic-auth username is always `opencode`.
+- **When adding a tool:** add it to `Dockerfile` apt list (pin where practical), update `TOOLS.md`, rebuild with `docker compose up -d --build`, verify inside the container.
+- **When changing behaviour:** update `README.md` / `TOOLS.md` in the same change. Keep `OPENCODE_VERSION` pinned.
+- **The global rules file** (`~/Desktop/projects-opencode/global-rules/RULES.md`) is guidance for agent sessions, not a sandbox; hard limits belong in permissions.
+
+## Bootstrap (idempotent checklist)
+
+1. **Docker running:** `docker info` succeeds; otherwise start Docker Desktop (`open -a Docker` on macOS) and wait until it responds.
+2. **Environment:** in the repo root, if `.env` is missing copy `.env.example`. Fill `OPENCODE_SERVER_PASSWORD` with a long random value (`openssl rand -base64 32`). `GH_TOKEN` and `LITELLM_API_KEY` may stay empty.
+3. **Workspace + rules:**
+   ```bash
+   mkdir -p ~/Desktop/projects-opencode/global-rules
+   [ -f ~/Desktop/projects-opencode/global-rules/RULES.md ] || printf '# Global Rules\n\n- Rules every agent session must follow.\n' > ~/Desktop/projects-opencode/global-rules/RULES.md
+   ```
+4. **Credentials file must exist** (even empty) or Docker creates a directory at the mount point:
+   ```bash
+   mkdir -p ~/.local/share/opencode
+   [ -f ~/.local/share/opencode/auth.json ] || echo '{}' > ~/.local/share/opencode/auth.json
+   ```
+   With an OpenCode Go key it must be `{ "opencode-go": { "type": "api", "key": "oc_sk_..." } }`.
+5. **Choose the model.** `docker/opencode.json` defaults to `opencode-go/deepseek-v4.1-flash-fast`. If there is no `opencode-go` key in `auth.json`, change `"model"` to a free model such as `opencode/deepseek-v4.1-flash-free` (free tier has daily limits; no key required). Leave the LiteLLM provider alone unless replacing it with the user's own gateway.
+6. **Start:** `docker compose up -d --build`, then wait for `healthy`:
+   ```bash
+   for i in $(seq 1 40); do [ "$(docker inspect -f '{{.State.Health.Status}}' opencode-server 2>/dev/null)" = healthy ] && break; sleep 1; done
+   ```
+7. **Verify with a real prompt** (below) and clean up the test session.
+8. **Report the n8n credential:** Server URL `http://$(tailscale ip -4 2>/dev/null | head -1):4096` (or `http://127.0.0.1:4096` if n8n is on this host), Username `opencode`, Password = `OPENCODE_SERVER_PASSWORD`.
+
+## Verify (API smoke test)
+
+```bash
+set -a; source .env; set +a
+U="http://127.0.0.1:4096"; A="opencode:$OPENCODE_SERVER_PASSWORD"
+curl -s -u "$A" "$U/api/info"                                   # {"version":"2.4.6",...}
+curl -s -u "$A" "$U/api/agent?location[directory]=/workspace"   # agents: build, plan, explore, general...
+curl -s -u "$A" "$U/api/model?location[directory]=/workspace"   # includes opencode/*-free and opencode-go/*
+
+# prompt → wait → read (returns once queued; wait blocks until idle)
+SID=$(curl -s -u "$A" -H 'content-type: application/json' -X POST "$U/api/session" \
+  -d '{"title":"agent smoke","location":{"directory":"/workspace"}}' | jq -r .data.id)
+MID=$(curl -s -u "$A" -H 'content-type: application/json' -X POST "$U/api/session/$SID/prompt" \
+  -d '{"text":"Reply with exactly: SMOKE_OK"}' | jq -r .data.id)
+curl -s -u "$A" -X POST "$U/api/experimental/session/$SID/wait" -o /dev/null -w "wait HTTP %{http_code}\n"
+curl -s -u "$A" "$U/api/session/$SID/message?order=desc&limit=20" | jq -r '.data[] | select(.type=="assistant") | .content[]? | select(.type=="text") | .text' | head -3
+curl -s -u "$A" -X DELETE "$U/api/session/$SID" -o /dev/null -w "cleanup %{http_code}\n"
+```
+
+Success = `wait HTTP 204`, reply contains `SMOKE_OK`, cleanup `204`. If the model fails with `provider.auth`/401, the key is missing/expired; with `provider.no-route`/unavailable, wait ~3 s after start for the model catalog or pick another model. Free-tier rate limits return a usage error — pick another `opencode/*-free` or a subscription model.
+
+## API quick reference (Basic auth `opencode:$OPENCODE_SERVER_PASSWORD`)
+
+| Action | Request |
+| --- | --- |
+| Server info / credential test | `GET /api/info` |
+| Create session (custom `id` is idempotent, must start `ses`) | `POST /api/session` `{id?, title?, agent?, model?, location:{directory}, permissions?, metadata?}` |
+| Send prompt (returns when queued) | `POST /api/session/{id}/prompt` `{text}` → user message with `id` |
+| Wait until idle | `POST /api/experimental/session/{id}/wait` → `204` |
+| Read messages (newest first) | `GET /api/session/{id}/message?order=desc&limit=50` — assistant text in `content[].text`, turn outcome in the `idle` message |
+| Switch agent / model / permissions | `POST /api/session/{id}/agent` `{agent}` · `POST /api/session/{id}/model` `{model}` · `PATCH /api/session/{id}` `{permissions:[...]}` |
+| Interrupt | `POST /api/session/{id}/interrupt` |
+| Delete session | `DELETE /api/session/{id}` |
+| Pending permissions / reply | `GET /api/session/{id}/permission` · `POST /api/session/{id}/permission/{requestId}/reply` `{decision:"once"\|"always"\|"reject"}` |
+| Files: read / list / find | `GET /api/fs/read/<path>?location[directory]=/workspace` (raw bytes) · `GET /api/fs/list?location[directory]=/workspace[/<project>]` · `GET /api/fs/find?location[directory]=/workspace/<project>&query=<name>` |
+| Models / default / agents / providers | `GET /api/model` · `/api/model/default` · `/api/agent` · `/api/provider` (all accept `?location[directory]=...`) |
+| Credentials stored in container DB | `GET /api/credential` |
+
+**n8n node facts:** `Chat → Send Message` uses the raw Conversation Key and derives session id `ses_n8n_<key>`; every **Session** operation (`Send Prompt`, `Get Result`, `Interrupt`, …) needs the full `ses_…` id. Working Directory must be a **container path** (`/workspace/<project>`); the folder must already exist on the host or `LocationNotFoundError` is raised. `Send Prompt` with *Wait for Completion* OFF returns `{sessionId, messageId, status:"running"}` immediately; `Get Result` is a single check (`status:"running"` if not finished), so poll it.
+
+## Recipes
+
+- **Add a project folder:** `mkdir -p ~/Desktop/projects-opencode/<name>` → n8n working directory `/workspace/<name>`. Sessions keep the directory they were created with; delete/recreate the session to move it.
+- **Change default model:** edit `"model"` in `docker/opencode.json` → `docker compose restart opencode` → confirm `GET /api/model/default?location[directory]=/workspace`.
+- **Add/edit global rules:** edit `~/Desktop/projects-opencode/global-rules/RULES.md` (no restart; applied before the next model request). Project rules go in `<project>/AGENTS.md`; skills in `<project>/.opencode/skills/<id>/SKILL.md`; custom agents in `<project>/.opencode/agents/<name>.md`.
+- **Add an MCP server:** add under `mcp.servers` in `docker/opencode.json` (`type:"remote"` preferred; local commands must exist in the container, e.g. `npx`/`bunx`/`python3`). Secrets via `{env:VAR}` + compose `environment:`. Restart the container.
+- **Rotate `GH_TOKEN`:** update `.env` → `docker compose up -d` (recreate applies env) → `docker exec opencode-server gh auth status`. The container CMD runs `gh auth setup-git` so git HTTPS uses `gh auth git-credential` with `GH_TOKEN`.
+- **Rotate OpenCode Go key:** update `~/.local/share/opencode/auth.json` → `docker compose down -v && docker compose up -d` (the key is imported into the DB on first boot; a plain restart keeps the old key) → re-verify with a prompt. This wipes container sessions.
+- **Add a tool:** edit apt list in `Dockerfile` → update `TOOLS.md` → `docker compose up -d --build` → check `docker exec opencode-server <cmd> --version`.
+
+## Known pitfalls
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `LocationNotFoundError: Location not found: /workspace/<project>` | Folder missing on host. Create it; delete the broken session and retry. |
+| `OpenCode did not accept the message within 300s` (n8n) | Usually the missing folder above, or slow plugin prompt hooks in a project folder. |
+| `Expected a string starting with "ses" at "id"` | Passed a conversation key to a **Session** operation — use the full `ses_…` id. |
+| `provider.auth ... API key has expired` | New key in `auth.json`, then `docker compose down -v && docker compose up -d`. |
+| LiteLLM receives literal `{env:...}` / `{file:...}` | `{env:VAR}` is substituted once; the env value must be the real key, not another template. `LITELLM_API_KEY` in `.env` holds the real key. |
+| Agent/model dropdown "Error fetching options" in n8n | Load-options can't evaluate expressions; keep `(Keep Current / Default)` or type an expression like `{{ 'build' }}`. |
+| Models list empty right after start | Catalog still loading — wait a few seconds; `GET /api/model`. |
+| n8n can't reach server | Credential URL must be reachable from the n8n host/container: `curl -u opencode:<pw> http://<host>:4096/api/info` (401 without creds = reachable). Check Tailscale on both sides. |
+
+## Secrets you cannot invent
+
+Ask the user only for these when needed: **`OPENCODE_SERVER_PASSWORD`** can be generated by you (`openssl rand -base64 32`); **`GH_TOKEN`** is optional (user must supply a PAT if authenticated GitHub is needed); **OpenCode Go API key** is optional (user must supply from OpenCode Console; otherwise use free models); **`LITELLM_API_KEY`** is optional (user's own gateway key, or replace/remove the litellm provider); **n8n access** (n8n is outside this repo).
