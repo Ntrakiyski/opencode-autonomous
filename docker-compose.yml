@@ -19,6 +19,10 @@ services:
       - "${HOME}/Desktop/projects-opencode/global-skills:/root/.config/opencode/skills:ro"
       # Global subagents/custom agents (OpenCode global agents dir)
       - "${HOME}/Desktop/projects-opencode/global-agents:/root/.config/opencode/agents:ro"
+      # Global commands, plugins and shared AGENTS.md
+      - "${HOME}/Desktop/projects-opencode/global-commands:/root/.config/opencode/commands:ro"
+      - "${HOME}/Desktop/projects-opencode/global-plugins:/root/.config/opencode/plugins:ro"
+      - "${HOME}/Desktop/projects-opencode/global-rules/AGENTS.md:/root/.config/opencode/AGENTS.md:ro"
       # Container-specific OpenCode config (same providers/model as host, no Mac-only MCP servers)
       - "./docker/opencode.json:/root/.config/opencode/opencode.json:ro"
       # opencode-go / deepseek credentials (read-only)

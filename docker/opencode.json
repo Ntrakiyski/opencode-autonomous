@@ -97,5 +97,29 @@
   ],
   "instructions": [
     "/workspace/global-rules/RULES.md"
-  ]
+  ],
+  "mcp": {
+    "servers": {
+      "context7": {
+        "type": "remote",
+        "url": "https://mcp.context7.com/mcp",
+        "oauth": false
+      },
+      "firecrawl_fractals": {
+        "type": "remote",
+        "url": "http://100.120.142.0:8095/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {file:/workspace/.opencode/secrets/mcps-firecrawl-mcp}"
+        }
+      }
+    }
+  },
+  "plugins": [
+    "/root/.config/opencode/plugins/fractals-guardrails"
+  ],
+  "experimental": {
+    "todo": true,
+    "subagent_depth": 1
+  }
 }
